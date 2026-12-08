@@ -8,8 +8,29 @@ A powerful starter template for Three.js projects using Vite, inspired by Bruno 
 
 ```bash
 pnpm install
-pnpm run dev
+pnpm run dev:all     # WebSocket server + Vite, then open /, /score/ and /combi/
 ```
+
+Add `#debug` for the debug pane, `?mute` to cut the sound. The Arduinos are optional: without them the server
+logs "waiting for it…" and picks them up when they're plugged in.
+
+## 🖥️ Installation (Electron, Linux or macOS)
+
+```bash
+pnpm build
+pnpm electron:start   # starts the server and opens main, score and combi fullscreen, one per display
+```
+
+- Needs Node 20+ on the machine (the server runs with the system `node`).
+- `FLIPETTE_SCREENS=main,score,combi`: which pages to open, in display order (primary display first, then the
+  others from left to right). Swap the last two if score and combi are reversed; leave one out to open it from
+  another computer at `http://<this machine>:3000/combi/` (`pnpm preview`, the page reaches the server on port 3001).
+- Serial ports: auto-detected on Linux (`ttyACM*` = bulbs, `ttyUSB*` = input board), or set `BULBS_PORT` /
+  `INPUT_PORT` (e.g. `/dev/serial/by-id/…`). `NO_SERIAL=1` disables them. On Linux the user must be in the
+  `dialout` group.
+- Old GPUs: rendering is capped at 720 px high and textures at 1024 px; score and combi run at 30 fps. In a browser,
+  `?res=540`, `?tex=512` and `?fps=30` lower them further. Electron ignores Chromium's GPU blocklist on Linux
+  (`FLIPETTE_GPU_BLOCKLIST=1` keeps it).
 
 ---
 

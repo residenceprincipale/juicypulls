@@ -110,6 +110,9 @@ export default class Main {
 	startSkipIntro() {
 		this._logo.hide()
 
+		// Pas de levier avant d'avoir des jetons, sinon le premier tirage à 0 jeton fait perdre
+		this._machineManager.isLeverLocked = true
+
 		gsap.delayedCall(2, () => {
 			socket.send({
 				event: 'show',
@@ -123,6 +126,7 @@ export default class Main {
 			this._machineManager.quota = 200
 
 			this._machineManager.round = 1
+			this._machineManager.isLeverLocked = false
 		})
 	}
 

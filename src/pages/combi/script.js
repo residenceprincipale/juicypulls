@@ -20,7 +20,11 @@ const sideBackgroundElements = document.querySelectorAll('.left-side .background
 const rightScreamerVideoElement = document.querySelector('.right-screamer-video')
 
 const experience = new Experience(canvasElement)
+// Écran secondaire : 30 images/s suffisent et laissent le GPU à l'écran principal
+experience.time.maxFps ||= 30
 const socket = new Socket()
+// Les messages du jeu arrivés pendant le chargement sont rejoués une fois l'écran prêt
+socket.holdUntil(new Promise((resolve) => experience.sceneManager._scene.resources.on('ready', resolve)))
 socket.connect('combi')
 
 const emojiBackgrounds = {

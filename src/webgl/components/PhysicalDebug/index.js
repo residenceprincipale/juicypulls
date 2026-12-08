@@ -229,9 +229,10 @@ export default class PhysicalDebug {
 
 		// listen to f g h j k and send corresponding index button events to machine and shooter
 		window.addEventListener('keydown', (e) => {
-			const keyToIndex = { '&': 0, 'é': 1, '"': 2, "'": 3, '(': 4 }
-			if (e.key in keyToIndex) {
-				const index = keyToIndex[e.key]
+			// Touches physiques 1–5 de la rangée du haut (AZERTY & é " ' ( ou QWERTY 1–5)
+			const keyToIndex = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4 }
+			if (e.code in keyToIndex) {
+				const index = keyToIndex[e.code]
 				if (this._buttonLightsEnabled[index]) {
 					this._leds[index].isWhite = !this._leds[index].isWhite
 					this._leds[index].material = this._leds[index].isWhite ? this._ledWhiteMaterial : this._ledMaterials[index]

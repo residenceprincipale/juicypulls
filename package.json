@@ -9,11 +9,13 @@
 		"server": "node server/index.js",
 		"dev": "vite --port 3000 --host",
 		"build": "vite build",
-		"preview": "vite preview",
+		"preview": "vite preview --port 3000 --host",
+		"dev:all": "concurrently -n server,vite \"node server/index.js\" \"vite --port 3000 --host\"",
+		"preview:all": "concurrently -n server,vite \"node server/index.js\" \"vite preview --port 3000 --host\"",
 		"dev:kinect": "concurrently \"cd server && source ~/libfreenect2/build/kinect-env/bin/activate && export DYLD_LIBRARY_PATH=~/libfreenect2/build/lib:$DYLD_LIBRARY_PATH && export LD_LIBRARY_PATH=~/libfreenect2/build/lib:$LD_LIBRARY_PATH && python kinect_client.py\" \"vite --port 3000 --host\"",
-		"electron:dev": "concurrently \"npm run dev\" \"cross-env NODE_ENV=development electron .\"",
+		"electron:dev": "concurrently \"npm run dev\" \"cross-env NODE_ENV=development electron . --no-sandbox\"",
 		"electron:build": "npm run build && electron-builder",
-		"electron:start": "cross-env NODE_ENV=production electron ."
+		"electron:start": "cross-env NODE_ENV=production electron . --no-sandbox"
 	},
 	"dependencies": {
 		"gsap": "^3.12.7",

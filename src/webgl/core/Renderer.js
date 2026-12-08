@@ -29,7 +29,8 @@ export default class Renderer {
 		this.instance.outputColorSpace = SRGBColorSpace
 		this.instance.toneMapping = CineonToneMapping
 		this.instance.toneMappingExposure = 1.75
-		this.instance.shadowMap.enabled = true
+		// Aucune lumière ne projette d'ombre (castShadow: false partout) : pas de shadow map
+		this.instance.shadowMap.enabled = false
 		this.instance.shadowMap.type = PCFSoftShadowMap
 		this.instance.setClearColor('#211d20')
 		this.instance.setSize(this.sizes.width, this.sizes.height)
@@ -42,6 +43,8 @@ export default class Renderer {
 
 		// Resize active composer
 		if (this.activeComposer) {
+			// Le ratio dépend de la hauteur (plafond de rendu), il peut changer au resize
+			this.activeComposer.setPixelRatio?.(this.sizes.pixelRatio)
 			this.activeComposer.setSize(this.sizes.width, this.sizes.height)
 		}
 

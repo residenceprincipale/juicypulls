@@ -67,9 +67,10 @@ function onLoseFinal() {
 
 if (window.location.hash === '') {
 	addEventListener('keydown', (e) => {
-		const keyToIndex = { '&': 0, é: 1, '"': 2, "'": 3, '(': 4 }
-		if (e.key in keyToIndex) {
-			const index = keyToIndex[e.key]
+		// Touches physiques 1–5 de la rangée du haut (AZERTY & é " ' ( ou QWERTY 1–5)
+		const keyToIndex = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4 }
+		if (e.code in keyToIndex) {
+			const index = keyToIndex[e.code]
 
 			socket.send({
 				event: 'button',

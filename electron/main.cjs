@@ -4,7 +4,7 @@ const path = require('path')
 const url = require('url')
 const fs = require('fs')
 
-let mainWindow, scoreWindow, combiWindow
+const windows = {} // name (main, score, combi) -> BrowserWindow
 let serverProcess
 
 // Déterminer si l'application est en mode packagé ou non
@@ -20,7 +20,7 @@ function handleError(title, error) {
 	console.error(`${title}:`, error)
 
 	// Afficher un dialogue d'erreur uniquement si les fenêtres ne sont pas encore créées
-	if (!mainWindow || !mainWindow.isVisible()) {
+	if (!windows.main || !windows.main.isVisible()) {
 		dialog.showErrorBox(title, `${error.message}\n\nVérifiez les logs pour plus de détails.`)
 	}
 }
@@ -117,302 +117,166 @@ function startServer() {
 	}
 }
 
-async function createWindows() {
+/**
+ * Pages de l'installation. FLIPETTE_SCREENS choisit lesquelles ouvrir et sur quel écran, dans l'ordre :
+ * écran principal (primaire) d'abord, puis les autres de gauche à droite.
+ * - défaut : main,score,combi
+ * - score et combi inversés : FLIPETTE_SCREENS=main,combi,score
+ * - seulement 2 écrans branchés : FLIPETTE_SCREENS=main,score (combi ouverte ailleurs, ex. un autre ordi)
+ * Une page sans écran dédié s'ouvre en fenêtre sur l'écran principal.
+ */
+const PAGES = {
+	main: { devPath: '', filePath: 'index.html', ratio: 16 / 10 },
+	score: { devPath: 'score/', filePath: 'score/index.html', ratio: 4 / 3 },
+	combi: { devPath: 'combi/', filePath: 'combi/index.html', ratio: 4 / 3 },
+}
+
+function getScreenNames() {
+	const names = (process.env.FLIPETTE_SCREENS || 'main,score,combi')
+		.split(',')
+		.map((name) => name.trim())
+		.filter(Boolean)
+
+	const unknown = names.filter((name) => !PAGES[name])
+	if (unknown.length) console.warn(`FLIPETTE_SCREENS: pages inconnues ignorées: ${unknown.join(', ')}`)
+
+	return [...new Set(names.filter((name) => PAGES[name]))]
+}
+
+// Écran primaire d'abord, puis les autres triés de gauche à droite (puis de haut en bas)
+function getOrderedDisplays() {
+	const primaryDisplay = screen.getPrimaryDisplay()
+	const others = screen
+		.getAllDisplays()
+		.filter((display) => display.id !== primaryDisplay.id)
+		.sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y)
+	return [primaryDisplay, ...others]
+}
+
+function createWindows() {
 	try {
-		const displays = screen.getAllDisplays()
-		const primaryDisplay = screen.getPrimaryDisplay()
+		const displays = getOrderedDisplays()
+		const primaryDisplay = displays[0]
+		const names = getScreenNames()
 
 		console.log(`Nombre d'écrans détectés: ${displays.length}`)
 		displays.forEach((display, i) => {
-			console.log(
-				`Écran ${i}: ${display.size.width}x${display.size.height} - Primaire: ${display.id === primaryDisplay.id}`,
-			)
+			const { x, y, width, height } = display.bounds
+			console.log(`Écran ${i}: ${width}x${height} à (${x}, ${y})${i === 0 ? ' - primaire' : ''}`)
 		})
 
-		// Options de base pour les fenêtres avec une meilleure gestion des erreurs
-		const windowOptions = {
-			webPreferences: {
-				nodeIntegration: false,
-				contextIsolation: true,
-				preload: path.join(__dirname, 'preload.js'),
-			},
-			show: false,
+		const webPreferences = {
+			nodeIntegration: false,
+			contextIsolation: true,
+			preload: path.join(__dirname, 'preload.js'),
+			// Les 3 écrans doivent tourner en continu, même sans focus
+			backgroundThrottling: false,
 		}
 
-		// Si nous avons au moins 3 écrans
-		if (displays.length >= 3) {
-			// Écran principal (en bas)
-			mainWindow = new BrowserWindow({
-				...windowOptions,
-				x: primaryDisplay.bounds.x,
-				y: primaryDisplay.bounds.y,
-				width: primaryDisplay.size.width,
-				height: primaryDisplay.size.height,
-				fullscreen: true,
-			})
+		let windowedCount = 0
+		names.forEach((name, i) => {
+			const display = displays[i]
 
-			// Écran score (en haut à gauche) - ratio 4:3
-			const leftDisplay = displays.find((d) => d.id !== primaryDisplay.id)
-			if (leftDisplay) {
-				scoreWindow = new BrowserWindow({
-					...windowOptions,
-					x: leftDisplay.bounds.x,
-					y: leftDisplay.bounds.y,
-					width: leftDisplay.size.width,
-					height: leftDisplay.size.height,
-					fullscreen: true, // Désactiver le plein écran pour respecter les dimensions
+			if (display) {
+				console.log(`Page ${name} -> écran ${i} (plein écran)`)
+				windows[name] = new BrowserWindow({
+					webPreferences,
+					show: false,
+					x: display.bounds.x,
+					y: display.bounds.y,
+					width: display.bounds.width,
+					height: display.bounds.height,
+					fullscreen: true,
+					autoHideMenuBar: true,
+					backgroundColor: '#000000',
+				})
+			} else {
+				// Pas assez d'écrans : fenêtre sur l'écran principal, décalée pour ne pas tout superposer
+				const { workArea } = primaryDisplay
+				const height = Math.round(workArea.height / 2)
+				const width = Math.round(height * PAGES[name].ratio)
+				const offset = 40 * windowedCount++
+				console.log(`Page ${name} -> fenêtre sur l'écran principal (pas d'écran libre)`)
+				windows[name] = new BrowserWindow({
+					webPreferences,
+					show: false,
+					x: workArea.x + offset,
+					y: workArea.y + offset,
+					width,
+					height,
+					autoHideMenuBar: true,
+					backgroundColor: '#000000',
 				})
 			}
-
-			// Écran combi (en haut à droite) - ratio 4:3
-			const rightDisplay = displays.find((d) => d.id !== primaryDisplay.id && (!leftDisplay || d.id !== leftDisplay.id))
-			if (rightDisplay) {
-				combiWindow = new BrowserWindow({
-					...windowOptions,
-					x: rightDisplay.bounds.x,
-					y: rightDisplay.bounds.y,
-					width: rightDisplay.size.width,
-					height: rightDisplay.size.height,
-					fullscreen: true, // Désactiver le plein écran pour respecter les dimensions
-				})
-			}
-		} else {
-			console.log("Moins de 3 écrans détectés. Création des fenêtres sur l'écran principal.")
-
-			// Calcul des dimensions pour éviter les superpositions
-			const margin = 20 // marge entre les fenêtres
-
-			// Écran principal (occupe la moitié inférieure) - ratio 16:10
-			const mainHeight = Math.floor(primaryDisplay.size.height / 2 - margin)
-			const mainWidth = Math.round(mainHeight * (16 / 10))
-			const mainXOffset = Math.round((primaryDisplay.size.width - mainWidth) / 2)
-
-			// Écran score (quart supérieur gauche) - ratio 4:3
-			const scoreHeight = Math.floor(primaryDisplay.size.height / 2 - margin)
-			const scoreWidth = Math.round(scoreHeight * (4 / 3))
-
-			mainWindow = new BrowserWindow({
-				...windowOptions,
-				x: primaryDisplay.bounds.x + mainXOffset,
-				y: primaryDisplay.size.height,
-				width: mainWidth,
-				height: mainHeight,
-				frame: false,
-			})
-
-			scoreWindow = new BrowserWindow({
-				...windowOptions,
-				x: primaryDisplay.bounds.x,
-				y: primaryDisplay.bounds.y,
-				width: scoreWidth,
-				height: scoreHeight,
-				frame: false,
-			})
-
-			// Écran combi (quart supérieur droit) - ratio 4:3
-			combiWindow = new BrowserWindow({
-				...windowOptions,
-				x: primaryDisplay.bounds.x + primaryDisplay.size.width - scoreWidth,
-				y: primaryDisplay.bounds.y,
-				width: scoreWidth,
-				height: scoreHeight,
-				frame: false,
-			})
-		}
+		})
 
 		// Attendre que le serveur démarre avant de charger les pages
 		setTimeout(() => {
-			try {
-				// Déterminer les chemins en fonction du mode packagé ou non
-				const appPath = getAppPath()
-
-				// Mode développement
-				if (process.env.NODE_ENV === 'development') {
-					loadDevelopmentPages()
-				}
-				// Mode production
-				else {
-					loadProductionPages(appPath)
-				}
-
-				// Configurer les événements ready-to-show pour toutes les fenêtres
-				setupWindowEvents()
-			} catch (error) {
-				handleError('Erreur lors du chargement des pages', error)
+			for (const [name, window] of Object.entries(windows)) {
+				setupWindowEvents(name, window)
+				loadPage(name, window)
 			}
-		}, 2000) // Délai de 2 secondes pour laisser le serveur démarrer
-
-		// Charger les pages en mode développement
-		function loadDevelopmentPages() {
-			mainWindow.loadURL('http://localhost:3000/')
-			scoreWindow.loadURL('http://localhost:3000/score/')
-			combiWindow.loadURL('http://localhost:3000/combi/')
-		}
-
-		// Charger les pages en mode production avec vérification et gestion des erreurs améliorée
-		function loadProductionPages(appPath) {
-			const indexPath = path.join(appPath, 'dist', 'index.html')
-			const scorePath = path.join(appPath, 'dist', 'score', 'index.html')
-			const combiPath = path.join(appPath, 'dist', 'combi', 'index.html')
-
-			console.log('Chargement des fichiers en mode production:')
-			console.log(`- Page principale: ${indexPath}`)
-			console.log(`- Page score: ${scorePath}`)
-			console.log(`- Page combi: ${combiPath}`)
-
-			// Fonction de chargement sécurisée avec tentatives multiples
-			const safeLoadFile = (window, filePath, windowName, maxAttempts = 3) => {
-				let attempts = 0
-
-				const tryLoad = () => {
-					attempts++
-					if (fs.existsSync(filePath)) {
-						window.loadFile(filePath)
-						return true
-					} else if (attempts < maxAttempts) {
-						console.log(`Fichier ${windowName} introuvable, nouvelle tentative ${attempts}/${maxAttempts}...`)
-						setTimeout(tryLoad, 500)
-						return false
-					} else {
-						console.error(`Impossible de trouver le fichier pour ${windowName} après ${maxAttempts} tentatives`)
-						return false
-					}
-				}
-
-				return tryLoad()
-			}
-
-			// Chargement avec gestion d'erreurs
-			safeLoadFile(mainWindow, indexPath, 'principale')
-			safeLoadFile(scoreWindow, scorePath, 'score')
-			safeLoadFile(combiWindow, combiPath, 'combi')
-		}
-
-		// Configuration des événements pour les fenêtres
-		function setupWindowEvents() {
-			// Variables pour éviter les rechargements en boucle
-			const reloadAttempts = {
-				main: 0,
-				score: 0,
-				combi: 0,
-			}
-			const MAX_RELOAD_ATTEMPTS = 2
-
-			// Montrer les fenêtres une fois qu'elles sont prêtes
-			mainWindow.once('ready-to-show', () => {
-				console.log('Fenêtre principale prête à être affichée')
-				reloadAttempts.main = 0 // Réinitialiser le compteur quand la page est chargée avec succès
-				mainWindow.show()
-			})
-			scoreWindow.once('ready-to-show', () => {
-				console.log('Fenêtre score prête à être affichée')
-				reloadAttempts.score = 0 // Réinitialiser le compteur quand la page est chargée avec succès
-				scoreWindow.show()
-			})
-			combiWindow.once('ready-to-show', () => {
-				console.log('Fenêtre combi prête à être affichée')
-				reloadAttempts.combi = 0 // Réinitialiser le compteur quand la page est chargée avec succès
-				combiWindow.show()
-			})
-
-			// Gérer les erreurs de chargement des pages avec protection contre les boucles infinies
-			mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription) => {
-				console.log(`Échec de chargement de la page principale: ${errorCode} - ${errorDescription}`)
-
-				// Limiter le nombre de tentatives de rechargement pour éviter les boucles infinies
-				if (errorCode === -6 && reloadAttempts.main < MAX_RELOAD_ATTEMPTS) {
-					// ERR_FILE_NOT_FOUND
-					reloadAttempts.main++
-					console.log(
-						`Tentative de rechargement de la page principale... (${reloadAttempts.main}/${MAX_RELOAD_ATTEMPTS})`,
-					)
-
-					setTimeout(() => {
-						if (!mainWindow.isDestroyed()) {
-							const currentURL = mainWindow.webContents.getURL()
-							if (currentURL) {
-								mainWindow.loadURL(currentURL)
-							} else {
-								// Si l'URL est vide, charger le chemin par défaut
-								const appPath = getAppPath()
-								const indexPath = path.join(appPath, 'dist', 'index.html')
-								if (fs.existsSync(indexPath)) {
-									mainWindow.loadFile(indexPath)
-								}
-							}
-						}
-					}, 1000)
-				} else if (reloadAttempts.main >= MAX_RELOAD_ATTEMPTS) {
-					console.log('Nombre maximal de tentatives de rechargement atteint pour la page principale')
-					// Ne pas afficher l'erreur pour éviter de bloquer l'interface
-				} else if (errorCode !== -3) {
-					// Ignorer ERR_ABORTED qui est normal lors d'une redirection
-					handleError('Échec de chargement de la page principale', new Error(`${errorCode}: ${errorDescription}`))
-				}
-			})
-
-			// Gérer de façon similaire les erreurs pour les autres fenêtres
-			scoreWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription) => {
-				console.log(`Échec de chargement de la page score: ${errorCode} - ${errorDescription}`)
-
-				// Limiter le nombre de tentatives de rechargement pour éviter les boucles infinies
-				if (errorCode === -6 && reloadAttempts.score < MAX_RELOAD_ATTEMPTS) {
-					reloadAttempts.score++
-					console.log(`Tentative de rechargement de la page score... (${reloadAttempts.score}/${MAX_RELOAD_ATTEMPTS})`)
-
-					setTimeout(() => {
-						if (!scoreWindow.isDestroyed()) {
-							const currentURL = scoreWindow.webContents.getURL()
-							if (currentURL) {
-								scoreWindow.loadURL(currentURL)
-							} else {
-								const appPath = getAppPath()
-								const scorePath = path.join(appPath, 'dist', 'score', 'index.html')
-								if (fs.existsSync(scorePath)) {
-									scoreWindow.loadFile(scorePath)
-								}
-							}
-						}
-					}, 1000)
-				} else if (reloadAttempts.score >= MAX_RELOAD_ATTEMPTS) {
-					console.log('Nombre maximal de tentatives de rechargement atteint pour la page score')
-				} else if (errorCode !== -3) {
-					handleError('Échec de chargement de la page score', new Error(`${errorCode}: ${errorDescription}`))
-				}
-			})
-
-			combiWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription) => {
-				console.log(`Échec de chargement de la page combi: ${errorCode} - ${errorDescription}`)
-
-				// Limiter le nombre de tentatives de rechargement pour éviter les boucles infinies
-				if (errorCode === -6 && reloadAttempts.combi < MAX_RELOAD_ATTEMPTS) {
-					reloadAttempts.combi++
-					console.log(`Tentative de rechargement de la page combi... (${reloadAttempts.combi}/${MAX_RELOAD_ATTEMPTS})`)
-
-					setTimeout(() => {
-						if (!combiWindow.isDestroyed()) {
-							const currentURL = combiWindow.webContents.getURL()
-							if (currentURL) {
-								combiWindow.loadURL(currentURL)
-							} else {
-								const appPath = getAppPath()
-								const combiPath = path.join(appPath, 'dist', 'combi', 'index.html')
-								if (fs.existsSync(combiPath)) {
-									combiWindow.loadFile(combiPath)
-								}
-							}
-						}
-					}, 1000)
-				} else if (reloadAttempts.combi >= MAX_RELOAD_ATTEMPTS) {
-					console.log('Nombre maximal de tentatives de rechargement atteint pour la page combi')
-				} else if (errorCode !== -3) {
-					handleError('Échec de chargement de la page combi', new Error(`${errorCode}: ${errorDescription}`))
-				}
-			})
-		}
+		}, 2000)
 	} catch (error) {
 		handleError('Erreur lors de la création des fenêtres', error)
 	}
+}
+
+function loadPage(name, window) {
+	if (window.isDestroyed()) return
+
+	if (process.env.NODE_ENV === 'development') {
+		window.loadURL(`http://localhost:3000/${PAGES[name].devPath}`)
+		return
+	}
+
+	const filePath = path.join(getAppPath(), 'dist', PAGES[name].filePath)
+	if (fs.existsSync(filePath)) {
+		console.log(`Chargement de la page ${name}: ${filePath}`)
+		window.loadFile(filePath)
+	} else {
+		handleError(`Page ${name} introuvable`, new Error(`${filePath} n'existe pas. Lancez "pnpm build" d'abord.`))
+	}
+}
+
+function setupWindowEvents(name, window) {
+	const MAX_RELOAD_ATTEMPTS = 2
+	let reloadAttempts = 0
+
+	window.once('ready-to-show', () => {
+		console.log(`Fenêtre ${name} prête à être affichée`)
+		window.show()
+	})
+
+	window.webContents.on('did-finish-load', () => {
+		reloadAttempts = 0
+	})
+
+	window.webContents.on('did-fail-load', (event, errorCode, errorDescription) => {
+		// ERR_ABORTED est normal lors d'une redirection
+		if (errorCode === -3) return
+
+		console.log(`Échec de chargement de la page ${name}: ${errorCode} - ${errorDescription}`)
+		if (reloadAttempts < MAX_RELOAD_ATTEMPTS) {
+			reloadAttempts++
+			console.log(`Nouvelle tentative pour ${name} (${reloadAttempts}/${MAX_RELOAD_ATTEMPTS})…`)
+			setTimeout(() => loadPage(name, window), 1000)
+		} else {
+			handleError(`Échec de chargement de la page ${name}`, new Error(`${errorCode}: ${errorDescription}`))
+		}
+	})
+
+	// Une page qui plante (ex. contexte WebGL perdu sur un vieux GPU) est rechargée
+	window.webContents.on('render-process-gone', (event, details) => {
+		console.error(`Page ${name} plantée (${details.reason}), rechargement…`)
+		setTimeout(() => loadPage(name, window), 1000)
+	})
+}
+
+// Linux sur vieux GPU (ex. nouveau sur GeForce 320M) : Chromium peut mettre le pilote sur liste noire
+// et basculer WebGL en rendu logiciel, injouable. FLIPETTE_GPU_BLOCKLIST=1 garde la liste noire.
+if (process.platform === 'linux' && !process.env.FLIPETTE_GPU_BLOCKLIST) {
+	app.commandLine.appendSwitch('ignore-gpu-blocklist')
 }
 
 app.whenReady().then(() => {

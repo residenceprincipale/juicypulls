@@ -6,7 +6,17 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader'
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader'
-import { Howl } from 'howler'
+import { Howl, Howler } from 'howler'
+
+const urlParams = new URLSearchParams(window.location.search)
+
+// ?mute dans l'URL coupe tous les sons (tests en navigateur)
+if (urlParams.has('mute')) Howler.mute(true)
+
+// Taille max des textures (px). Les 3 pages chargent leurs textures chacune de leur côté et un vieux GPU
+// (ex. GeForce 320M, 256 Mo partagés) sature vite ; à 720p, au-delà de 1024 on ne voit pas la différence.
+// ?tex=512 dans l'URL change la limite.
+const MAX_TEXTURE_SIZE = Number(urlParams.get('tex')) || 1024
 
 export default class Resources extends EventEmitter {
 	constructor(sources) {
@@ -75,13 +85,49 @@ export default class Resources extends EventEmitter {
 		const dracoLoader = new DRACOLoader()
 		dracoLoader.setDecoderPath(`./draco/`)
 		this.loaders.gltfLoader.setDRACOLoader(dracoLoader)
-		this.loaders.ktx2Loader = new KTX2Loader()
-		this.loaders.ktx2Loader.setTranscoderPath(`./basis/`)
-		this.loaders.ktx2Loader.detectSupport(new WebGLRenderer())
+		// KTX2Loader est créé à la demande (getKtx2Loader) : detectSupport a besoin d'un renderer,
+		// et en créer un ici ouvrait un contexte WebGL de plus par page sans qu'aucune source .ktx2 ne s'en serve.
 		this.loaders.textureLoader = new TextureLoader()
 		this.loaders.cubeTextureLoader = new CubeTextureLoader()
 		this.loaders.fbxLoader = new FBXLoader()
 		this.loaders.exrLoader = new EXRLoader()
+	}
+
+	getKtx2Loader() {
+		if (!this.loaders.ktx2Loader) {
+			this.loaders.ktx2Loader = new KTX2Loader()
+			this.loaders.ktx2Loader.setTranscoderPath(`./basis/`)
+			this.loaders.ktx2Loader.detectSupport(this.experience.renderer?.instance ?? new WebGLRenderer())
+		}
+		return this.loaders.ktx2Loader
+	}
+
+	// Réduit une texture trop grande (voir MAX_TEXTURE_SIZE) avant son envoi au GPU.
+	// Le résultat reste une <img> (le panneau de debug n'affiche que des images).
+	async limitTextureSize(texture) {
+		const image = texture.image
+		const largestSide = Math.max(image?.width || 0, image?.height || 0)
+		if (largestSide <= MAX_TEXTURE_SIZE) return texture
+
+		try {
+			const scale = MAX_TEXTURE_SIZE / largestSide
+			const canvas = document.createElement('canvas')
+			canvas.width = Math.round(image.width * scale)
+			canvas.height = Math.round(image.height * scale)
+			canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
+
+			const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.95))
+			// L'URL n'est pas révoquée : le panneau de debug rouvre image.src pour ses aperçus
+			const resizedImage = new Image()
+			resizedImage.src = URL.createObjectURL(blob)
+			await resizedImage.decode()
+
+			texture.image = resizedImage
+			texture.needsUpdate = true
+		} catch (error) {
+			console.warn(`Texture ${texture.name || image.src} gardée en taille d'origine:`, error)
+		}
+		return texture
 	}
 
 	// Method to fetch file size
@@ -191,7 +237,7 @@ export default class Resources extends EventEmitter {
 					this.loaders.textureLoader.load(
 						source.path,
 						(file) => {
-							this.sourceLoaded(source, file)
+							this.limitTextureSize(file).then((texture) => this.sourceLoaded(source, texture))
 						},
 						undefined,
 						(error) => {
@@ -200,7 +246,7 @@ export default class Resources extends EventEmitter {
 					)
 					break
 				case 'ktx2':
-					this.loaders.ktx2Loader.load(
+					this.getKtx2Loader().load(
 						source.path,
 						(file) => {
 							this.sourceLoaded(source, file)

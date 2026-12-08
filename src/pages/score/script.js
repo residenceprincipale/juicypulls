@@ -10,12 +10,19 @@ gsap.registerPlugin(RoughEase)
 
 const canvasElement = document.querySelector('canvas#webgl')
 const experience = new Experience(canvasElement)
+// Écran secondaire : 30 images/s suffisent et laissent le GPU à l'écran principal
+experience.time.maxFps ||= 30
 let scoreBackground = undefined
-experience.sceneManager._scene.resources.on('ready', () => {
-	scoreBackground = experience.sceneManager.score
+const resourcesReady = new Promise((resolve) => {
+	experience.sceneManager._scene.resources.on('ready', () => {
+		scoreBackground = experience.sceneManager.score
+		resolve()
+	})
 })
 
 const socket = new Socket()
+// Les messages du jeu arrivés pendant le chargement sont rejoués une fois l'écran prêt
+socket.holdUntil(resourcesReady)
 socket.connect('score')
 const leaderboard = new Leaderboard(socket)
 leaderboard.showLeaderboard()

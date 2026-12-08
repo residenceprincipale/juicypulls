@@ -2,28 +2,57 @@
 import EventEmitter from 'core/EventEmitter.js'
 import fauxServer from './FauxServer.js' // 🆕
 
+// Par défaut, le serveur est sur la machine qui sert la page (localhost en Electron/file://),
+// ce qui permet d'ouvrir un écran depuis un autre ordi du réseau. VITE_SERVER_URL force une adresse.
+const SERVER_URL = import.meta.env.VITE_SERVER_URL || `ws://${window.location.hostname || 'localhost'}:3001`
+
 export default class Socket extends EventEmitter {
 	constructor() {
 		super()
 		this.name = null
 		this.ws = null
 		this.connectedViaFaux = false // NEW: track if we're using FauxServer
+		this._heldMessages = null
+	}
+
+	/**
+	 * Garde les messages reçus jusqu'à ce que `promise` soit résolue, puis les rejoue dans l'ordre.
+	 * Pour une page qui doit finir de charger avant de pouvoir réagir (ex. écrans score/combi).
+	 */
+	holdUntil(promise) {
+		this._heldMessages = []
+		promise.then(() => {
+			const messages = this._heldMessages
+			this._heldMessages = null
+			messages.forEach((messageData) => this._dispatch(messageData))
+		})
+	}
+
+	_dispatch(messageData) {
+		this.trigger(messageData.event, [messageData.data])
+		this.trigger('message', [messageData])
 	}
 
 	connect(name) {
 		this.name = name
 
 		try {
-			this.ws = new WebSocket(`${import.meta.env.VITE_SERVER_URL}?name=${name}`)
+			this.ws = new WebSocket(`${SERVER_URL}?name=${name}`)
 
 			this.ws.onopen = () => {
 				this.trigger('open')
 			}
 
 			this.ws.onmessage = (messageEvent) => {
-				const messageData = JSON.parse(messageEvent.data)
-				this.trigger(messageData.event, [messageData.data])
-				this.trigger('message', [messageData])
+				let messageData
+				try {
+					messageData = JSON.parse(messageEvent.data)
+				} catch {
+					console.warn(`[Socket] ${this.name}: message ignoré`, messageEvent.data)
+					return
+				}
+				if (this._heldMessages) this._heldMessages.push(messageData)
+				else this._dispatch(messageData)
 			}
 
 			this.ws.onclose = () => {
